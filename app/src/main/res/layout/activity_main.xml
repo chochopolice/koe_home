@@ -164,7 +164,7 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 下: メッセージ・聞こえた言葉・はい/いいえ・話すボタン -->
+    <!-- 下: メッセージ・聞こえた言葉(空のときは詰める)・はい/いいえ・話すボタン -->
     <TextView
         android:id="@+id/message"
         android:layout_width="match_parent"
@@ -183,7 +183,8 @@
         android:gravity="center"
         android:maxLines="2"
         android:textColor="@color/sub"
-        android:textSize="20sp" />
+        android:textSize="20sp"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/confirmRow"
@@ -217,10 +218,10 @@
     <Button
         android:id="@+id/talk"
         android:layout_width="match_parent"
-        android:layout_height="132dp"
+        android:layout_height="104dp"
         android:layout_marginTop="8dp"
         android:backgroundTint="@color/talk"
         android:text="🎤 話す"
         android:textColor="@color/white"
-        android:textSize="40sp" />
+        android:textSize="36sp" />
 </LinearLayout>

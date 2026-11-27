@@ -253,6 +253,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         reloadContacts()
+        if (requestCode == 2) {
+            // SMS の許可を求めた結果。出ていなければ、通知は送れないとはっきり伝える。
+            if (CareNotifier.hasPermission(this)) {
+                message.text = "SMSの許可が出ました。「保存してテスト送信」で確認できます。"
+            } else {
+                message.text = "SMSの許可が出ていません。このままでは通知を送れません。"
+                showSub("※ 設定 → アプリ → こえホーム → 右上の ⋮ →「制限付き設定を許可」→ 権限 → SMS を許可", HINT_KEEP_MS)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 読み上げ
@@ -822,8 +831,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         message.minLines = if (compact) 1 else 2
         message.maxLines = if (compact) 1 else Int.MAX_VALUE
         message.ellipsize = if (compact) android.text.TextUtils.TruncateAt.END else null
-        talk.textSize = if (compact) 28f else 40f
-        talk.layoutParams = talk.layoutParams.apply { height = dp(if (compact) 80 else 132) }
+        talk.textSize = if (compact) 28f else TALK_TEXT_SP
+        talk.layoutParams = talk.layoutParams.apply { height = dp(if (compact) 80 else TALK_HEIGHT_DP) }
     }
 
     private fun closeWebPanel() {
@@ -845,120 +854,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         val auto = if (Settings.canDrawOverlays(this)) "許可ずみ" else "未許可"
         val every = if (WatchService.isEnabled(this)) "オン" else "オフ"
         val care = if (CareNotifier.isEnabled(this)) "オン" else "オフ"
-        val items = arrayOf("Androidの設定", "ホームアプリの切り替え", "連絡先を読み込み直す", "許可をもう一度確認する", "自動で開くための許可（いま: $auto）", "画面を点けるたびに開く（いま: $every）", "家族への通知・SMS（いま: $care）", "Googleアシスタントの設定", "プライバシーポリシー")
+        val items = arrayOf("アプリ一覧", "Androidの設定", "ホームアプリの切り替え", "連絡先を読み込み直す", "許可をもう一度確認する", "自動で開くための許可（いま: $auto）", "画面を点けるたびに開く（いま: $every）", "家族への通知・SMS（いま: $care）")
         AlertDialog.Builder(this)
             .setTitle("家族向けメニュー")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> open(Intent(Settings.ACTION_SETTINGS))
-                    1 -> open(Intent(Settings.ACTION_HOME_SETTINGS))
-                    2 -> reloadContacts()
-                    3 -> requestMissingPermissions()
-                    4 -> openAutoStartSetting()
-                    5 -> WatchService.setEnabled(this, !WatchService.isEnabled(this))
-                    6 -> showCareSettings()
-                    7 -> showAssistantSettings()
-                    8 -> open(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL)))
+                    0 -> showAppList()
+                    1 -> open(Intent(Settings.ACTION_SETTINGS))
+                    2 -> open(Intent(Settings.ACTION_HOME_SETTINGS))
+                    3 -> reloadContacts()
+                    4 -> requestMissingPermissions()
+                    5 -> openAutoStartSetting()
+                    6 -> WatchService.setEnabled(this, !WatchService.isEnabled(this))
+                    7 -> showCareSettings()
                 }
             }
             .setNegativeButton("とじる", null)
             .show()
-    }
-
-    // ---------------------------------------------------------------- Google アシスタントの設定 (家族向け)
-
-    /**
-     * 「オーケーグーグル」で写真を探すなどの機能は、端末側のアシスタントの設定が済んでいないと動かない。
-     * 設定の場所は機種ごとに違って探しにくいので、家族向けメニューから直接たどれるようにする。
-     */
-    private fun showAssistantSettings() {
-        val now = currentAssistantLabel()
-        val choose = if (now != null) "既定のアシスタントを選ぶ（いま: $now）" else "既定のアシスタントを選ぶ"
-        val items = arrayOf(choose, "「OK Google」の声を登録する", "呼び出しを試す")
-        AlertDialog.Builder(this)
-            .setTitle("Googleアシスタントの設定")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> openDefaultAssistantSetting()
-                    1 -> showVoiceMatchGuide()
-                    2 -> testAssistant()
-                }
-            }
-            .setNegativeButton("もどる") { _, _ -> showFamilyMenu() }
-            .show()
-    }
-
-    /** いま既定になっているアシスタントのアプリ名。分からない端末では null。 */
-    private fun currentAssistantLabel(): String? {
-        val pkg = try {
-            // 新しい Android では読めないことがある (その場合は表示しないだけ)
-            Settings.Secure.getString(contentResolver, "assistant")?.substringBefore('/')
-        } catch (e: Exception) {
-            null
-        }
-        if (pkg.isNullOrBlank()) return null
-        return try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /** 端末の「デジタルアシスタント アプリ」を選ぶ画面を開く。機種によって無い画面があるので順に試す。 */
-    private fun openDefaultAssistantSetting() {
-        val tries = listOf(
-            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
-            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS),
-        )
-        for (intent in tries) {
-            try {
-                startActivity(intent)
-                return
-            } catch (e: Exception) {
-                // 次の画面へ
-            }
-        }
-        message.text = "開けませんでした。"
-    }
-
-    /**
-     * 「OK Google」の声の登録 (Voice Match) は、Google 側の設定画面を直接開く公式の方法が無い。
-     * 手順を見せてから、Gemini アプリ (無ければ Google アプリ) を開く。
-     */
-    private fun showVoiceMatchGuide() {
-        val gemini = packageManager.getLaunchIntentForPackage("com.google.android.apps.bard")
-        val google = packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
-        val target = gemini ?: google
-        val appName = if (gemini != null) "Gemini" else "Google"
-        val steps = if (target == null) {
-            "この端末には Google アプリが見つかりませんでした。Play ストアで「Google」を入れてから、もう一度お試しください。"
-        } else {
-            "このあと $appName アプリを開きます。\n\n" +
-                "1. 右上の丸いアイコン（アカウント）を押す\n" +
-                "2. 「設定」を開く\n" +
-                "3. 「OK Google」や「Voice Match」「ハンズフリー」と書かれた項目を開く\n" +
-                "4. 「OK Google」をオンにして、案内どおりに声を登録する\n\n" +
-                "※ 登録するのは、このスマホを使うご本人の声です。\n" +
-                "※ 項目の名前は機種やアプリの版で変わります。見つからないときは、前の画面の「呼び出しを試す」でアシスタントを開き、「アシスタントの設定を開いて」と話してください。"
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("「OK Google」の声を登録する")
-            .setMessage(steps)
-            .setNegativeButton("もどる") { _, _ -> showAssistantSettings() }
-        if (target != null) dialog.setPositiveButton("$appName を開く") { _, _ -> open(target) }
-        dialog.show()
-    }
-
-    /** 設定がうまくいったかを、その場で確かめる。 */
-    private fun testAssistant() {
-        val how = launchAssistant()
-        if (how != null) {
-            showSub("アシスタント呼び出し：$how")
-        } else {
-            message.text = "アシスタントを、呼び出せませんでした。"
-            showSub("※「既定のアシスタントを選ぶ」で Google または Gemini を選んでください", HINT_KEEP_MS)
-        }
     }
 
     /** 家族への通知 (SMS) の設定画面。 */
@@ -991,10 +903,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
             isChecked = CareNotifier.isTestMode(this@MainActivity)
             visibility = if (CareNotifier.isDebuggable(this@MainActivity)) View.VISIBLE else View.GONE
         }
+        val statusView = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, dp(12), 0, dp(4))
+            text = "【いまの状態】\n" + CareNotifier.status(this@MainActivity)
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, dp(8), pad, 0)
             addView(note)
+            addView(statusView)
             addView(nameEdit)
             addView(numbersEdit)
             addView(enabledBox)
@@ -1027,10 +945,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
                     } else {
                         io.execute {
                             val ok = CareNotifier.send(this, CareLogic.testMessage(CareNotifier.name(this)))
-                            ui.post { message.text = if (ok) "テストのSMSを送りました。届いたか確認してください。" else "SMSを送れませんでした。番号と電波を確認してください。" }
+                            // 端末からの結果は少し遅れて届くので、数秒待ってから読む
+                            ui.postDelayed({
+                                message.text = if (ok) "テストのSMSを出しました。届いたか確認してください。" else "SMSを送れませんでした。"
+                                showSub(CareNotifier.status(this).substringAfterLast("\n"), HINT_KEEP_MS)
+                            }, 4000)
                         }
                     }
                 }
+            }
+            .setNegativeButton("とじる", null)
+            .show()
+    }
+
+    private fun showAppList() {
+        val pm = packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .filter { it.second != packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first }
+        AlertDialog.Builder(this)
+            .setTitle("アプリ一覧")
+            .setItems(apps.map { it.first }.toTypedArray()) { _, which ->
+                pm.getLaunchIntentForPackage(apps[which].second)?.let { open(it) }
             }
             .setNegativeButton("とじる", null)
             .show()
@@ -1046,7 +984,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private val clearSub = Runnable { heard.text = "" }
+    private val clearSub = Runnable { setSubText("") }
+
+    /** 補足行は、空のときは場所ごと詰めて、その分だけ連絡先ボタンを広く見せる。 */
+    private fun setSubText(text: CharSequence) {
+        heard.text = text
+        heard.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
 
     /**
      * メッセージの下の補足行 (「聞こえた言葉」など) を出す。
@@ -1054,7 +998,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
      */
     private fun showSub(text: CharSequence, keepMs: Long = SUB_KEEP_MS) {
         ui.removeCallbacks(clearSub)
-        heard.text = text
+        setSubText(text)
         if (text.isNotEmpty()) ui.postDelayed(clearSub, keepMs)
     }
 
@@ -1106,9 +1050,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         const val MAX_CHOICES = 6                 // 同名候補を出す上限
         const val GOOGLE_PHOTOS = "com.google.android.apps.photos"
         const val LINE_APP = "jp.naver.line.android"
-        const val PRIVACY_POLICY_URL = "https://koe-home.netlify.app/privacy.html"
         const val PHOTOS_GUIDE = "写真を開きます。写真を検索する場合は、「オーケー、グーグル」と呼びかけてから、お話しください。"
         const val ICON_SCALE = 1.5f               // ボタンのアイコンの大きさ (文字の高さの何倍か)
+        const val TALK_HEIGHT_DP = 104            // 「話す」ボタンの高さ (レイアウトの値と合わせる)
+        const val TALK_TEXT_SP = 36f              // 「話す」ボタンの文字の大きさ
         const val WEB_TEXT_ZOOM = 130             // 検索結果の文字の大きさ (%)
         const val LISTEN_WATCHDOG_MS = 20_000L
         const val HINT_KEEP_MS = 60_000L          // 設定の案内 (※) を出しておく時間

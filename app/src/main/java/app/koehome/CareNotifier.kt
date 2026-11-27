@@ -10,6 +10,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SmsManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 家族への通知 (SMS)。
@@ -27,6 +30,9 @@ object CareNotifier {
     private const val KEY_TEST_MODE = "careTestMode"
     private const val KEY_LAST_SEEN = "careLastSeen"
     private const val KEY_SENT_STAGE = "careSentStage"
+    private const val KEY_LAST_RESULT = "careLastResult"
+    private const val KEY_LAST_RESULT_AT = "careLastResultAt"
+    const val ACTION_SMS_SENT = "app.koehome.CARE_SMS_SENT"
 
     private const val DAY_MS = 24 * 60 * 60 * 1000L
     private const val TEST_UNIT_MS = 2 * 60 * 1000L     // 動作確認モード: 24時間を2分に縮める
@@ -109,11 +115,58 @@ object CareNotifier {
         schedule(c)
     }
 
+    /** 送信の結果を控えておく (設定画面の「状態」に出す。原因の切り分け用)。 */
+    fun recordResult(c: Context, text: String) {
+        prefs(c).edit().putString(KEY_LAST_RESULT, text).putLong(KEY_LAST_RESULT_AT, System.currentTimeMillis()).apply()
+    }
+
+    /** 端末から返ってきた送信結果の番号を、読める言葉にする。 */
+    fun describeResult(resultCode: Int): String = when (resultCode) {
+        android.app.Activity.RESULT_OK -> "送信できました"
+        SmsManager.RESULT_ERROR_RADIO_OFF -> "送れませんでした（機内モード、または電波がオフ）"
+        SmsManager.RESULT_ERROR_NO_SERVICE -> "送れませんでした（圏外）"
+        SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "送れませんでした（回線側のエラー。SMSが使えない契約の可能性）"
+        else -> "送れませんでした（エラー番号 $resultCode）"
+    }
+
+    /** 設定画面に出す、いまの状態。 */
+    fun status(c: Context): String {
+        val p = prefs(c)
+        val fmt = SimpleDateFormat("M/d H:mm", Locale.JAPAN)
+        val lines = ArrayList<String>()
+        lines.add("SMSの許可：" + if (hasPermission(c)) "あり" else "なし（このままでは送れません）")
+        if (isEnabled(c)) {
+            val lastSeen = p.getLong(KEY_LAST_SEEN, 0L)
+            val sent = p.getInt(KEY_SENT_STAGE, 0)
+            if (lastSeen > 0) lines.add("最後に開いた時刻：" + fmt.format(Date(lastSeen)))
+            lines.add("送信ずみの段階：$sent / ${CareLogic.MAX_STAGE}")
+            if (lastSeen > 0 && sent < CareLogic.MAX_STAGE) {
+                lines.add("次の通知の目安：" + fmt.format(Date(lastSeen + (sent + 1) * unitMs(c))) + " ごろ")
+            }
+        } else {
+            lines.add("通知：オフ")
+        }
+        val at = p.getLong(KEY_LAST_RESULT_AT, 0L)
+        lines.add("前回の送信：" + if (at > 0) fmt.format(Date(at)) + " " + p.getString(KEY_LAST_RESULT, "") else "まだありません")
+        return lines.joinToString("\n")
+    }
+
+    private fun sentIntent(c: Context): PendingIntent = PendingIntent.getBroadcast(
+        c, 1, Intent(c, CareReceiver::class.java).setAction(ACTION_SMS_SENT),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     /** 登録した全員に SMS を送る。1件でも送信を受け付けられたら true。 */
     fun send(c: Context, text: String): Boolean {
-        if (!hasPermission(c)) return false
+        if (!hasPermission(c)) {
+            recordResult(c, "送れませんでした（SMSの許可がありません）")
+            return false
+        }
         val to = numbers(c)
-        if (to.isEmpty()) return false
+        if (to.isEmpty()) {
+            recordResult(c, "送れませんでした（通知先の番号がありません）")
+            return false
+        }
         var accepted = false
         for (number in to) {
             try {
@@ -123,19 +176,29 @@ object CareNotifier {
                     @Suppress("DEPRECATION")
                     SmsManager.getDefault()
                 } ?: continue
-                sms.sendMultipartTextMessage(number, null, sms.divideMessage(text), null, null)
+                val parts = sms.divideMessage(text)
+                // 端末が「送れた / 送れなかった」を知らせてくれるよう、結果の受け口を付ける
+                val results = ArrayList<PendingIntent>()
+                for (i in 0 until parts.size) results.add(sentIntent(c))
+                sms.sendMultipartTextMessage(number, null, parts, results, null)
                 accepted = true
             } catch (e: Exception) {
                 // この番号には送れなかった。ほかの番号は続ける。
+                recordResult(c, "送れませんでした（${e.javaClass.simpleName}）")
             }
         }
+        if (accepted) recordResult(c, "送信を依頼しました（結果待ち）")
         return accepted
     }
 }
 
-/** 目覚まし (AlarmManager) を受け取る窓口。 */
+/** 目覚まし (AlarmManager) と、SMS の送信結果を受け取る窓口。 */
 class CareReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        CareNotifier.check(context)
+        if (intent.action == CareNotifier.ACTION_SMS_SENT) {
+            CareNotifier.recordResult(context, CareNotifier.describeResult(resultCode))
+        } else {
+            CareNotifier.check(context)
+        }
     }
 }
