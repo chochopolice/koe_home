@@ -13,8 +13,8 @@ android {
         applicationId = "app.koehome"
         minSdk = 29          // Android 10 以上
         targetSdk = 36      // Google Play の要件 (2026年8月31日以降は 36 以上)
-        versionCode = 22
-        versionName = "0.22"
+        versionCode = 23
+        versionName = "0.23"
     }
 
     // どこでビルドしても同じ署名になるよう、同梱のデバッグ用キーを使う。
